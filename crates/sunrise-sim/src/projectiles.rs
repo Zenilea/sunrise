@@ -1756,13 +1756,12 @@ impl Projectile {
         }
 
         // Impact is gated on survival after baseTick and swept block effects.
+        // ShulkerBullet.tick: setPos(position + deltaMovement) runs before hitTargetOrDeflectSelf, so a hit tick still ends at the full move (#3199).
         if impact && self.bullet_hurt.is_none() {
             if let Some((who, at)) = best {
-                self.position = at;
                 return (false, Hit::Entity { who, at });
             }
             if let Some((at, pos, face)) = block {
-                self.position = at;
                 return (false, Hit::Block { pos, at, face });
             }
         }
@@ -4034,6 +4033,67 @@ mod tests {
             falling.position.y
         );
         assert_eq!(held.position, Vec3::new(0.5, 110.0, 0.5));
+    }
+
+    /// `ShulkerBullet.tick` moves `position + deltaMovement` before
+    /// `hitTargetOrDeflectSelf`, so a hit tick ends past the face, not on it (#3199).
+    #[test]
+    fn a_shulker_bullet_that_hits_a_block_still_moves_its_full_motion() {
+        let mut p = Projectile::new(
+            ProjectileKind::ShulkerBullet {
+                target: None,
+                dir: None,
+                steps: 0,
+                delta: [0.0; 3],
+                seed: 0,
+            },
+            Vec3::new(0.5, 100.0, 0.5),
+            None,
+        );
+        p.no_gravity = true;
+        p.left_owner = true;
+        p.velocity = Vec3::new(0.75, 0.0, 0.0);
+        let (keep, hit) = p.tick(&Wall(vec![]));
+        assert!(!keep);
+        let Hit::Block { at, .. } = hit else {
+            panic!("expected a block hit, got {hit:?}");
+        };
+        assert_eq!(at, Vec3::new(1.0, 100.0, 0.5));
+        assert_eq!(p.position, Vec3::new(1.25, 100.0, 0.5));
+    }
+
+    /// `ShulkerBullet.tick` moves `position + deltaMovement` before
+    /// `hitTargetOrDeflectSelf`, so an entity hit tick also ends at the full move (#3199).
+    #[test]
+    fn a_shulker_bullet_that_hits_an_entity_still_moves_its_full_motion() {
+        let mut p = Projectile::new(
+            ProjectileKind::ShulkerBullet {
+                target: None,
+                dir: None,
+                steps: 0,
+                delta: [0.0; 3],
+                seed: 0,
+            },
+            Vec3::new(0.5, 100.0, 0.5),
+            None,
+        );
+        p.no_gravity = true;
+        p.left_owner = true;
+        p.velocity = Vec3::new(0.75, 0.0, 0.0);
+        let boxed = Aabb::new(Vec3::new(0.8, 99.5, 0.0), Vec3::new(0.9, 101.0, 1.0));
+        let (keep, hit) = p.tick(&Wall(vec![(Who::Mob(7), boxed)]));
+        assert!(!keep);
+        assert!(
+            matches!(
+                hit,
+                Hit::Entity {
+                    who: Who::Mob(7),
+                    ..
+                }
+            ),
+            "expected an entity hit, got {hit:?}"
+        );
+        assert_eq!(p.position, Vec3::new(1.25, 100.0, 0.5));
     }
 
     /// Vanilla 26.3 `ShulkerBullet.tick` rotation witness recorded by `tools/test_shulker_bullet_parity.py`.

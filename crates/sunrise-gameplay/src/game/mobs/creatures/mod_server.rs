@@ -5967,16 +5967,18 @@ impl crate::game::ServerGame<'_> {
                 self.wither_skull_hit(p, hit, atp)?;
             }
             (ProjectileKind::ShulkerBullet { .. }, Hit::Block { .. }) => {
-                self.server_play_sound("minecraft:entity.shulker_bullet.hit", atp, 1.0, 1.0);
+                // ShulkerBullet.onHitBlock plays at getX/Y/Z, the bullet's post-move position (#3199).
+                let here = [p.position.x, p.position.y, p.position.z];
+                self.server_play_sound("minecraft:entity.shulker_bullet.hit", here, 1.0, 1.0);
                 if let Some(ty) =
                     sunrise_level::particle_options::ParticleType::from_name("explosion")
                 {
                     for _ in 0..2 {
                         let r = &mut self.common.world.random;
                         let at = [
-                            atp[0] + r.next_gaussian() * 0.2,
-                            atp[1] + r.next_gaussian() * 0.2,
-                            atp[2] + r.next_gaussian() * 0.2,
+                            here[0] + r.next_gaussian() * 0.2,
+                            here[1] + r.next_gaussian() * 0.2,
+                            here[2] + r.next_gaussian() * 0.2,
                         ];
                         self.server_particle_at(
                             sunrise_sim::lan::server_effects::ServerParticle::simple(ty),
