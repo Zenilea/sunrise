@@ -357,16 +357,61 @@ jobs:
           PARTIAL: ${{ needs.resolve.outputs.legs != '' }}
         run: python3 tools/ci/daily_summary.py --after sdk-publish "$RESULT"
 
-  # The run's own evidence of a passed daily (release_train.daily_passed): a writing run, every leg green, the SDK out.
+  # Check whether this commit's generated modding-book bundle is already in modding-book-generated's history
+  # before sdk-book runs, so rerunning an older commit or release/26.3 never rolls the snapshot branch back.
+  sdk-book-missing:
+    needs: [resolve, summary, sdk]
+    if: "!cancelled() && needs.resolve.result == 'success' && needs.summary.result == 'success' && needs.sdk.result == 'success' && needs.summary.outputs.sdk_green == 'true' && needs.resolve.outputs.dry_run == 'false' && needs.sdk.outputs.needed == 'false'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      missing: ${{ steps.check.outputs.missing }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: |
+          set -eu
+          refs=$(git ls-remote "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" refs/heads/modding-book-generated) \
+            || { echo "::error::could not look modding-book-generated up"; exit 1; }
+          if ! awk '$2 == "refs/heads/modding-book-generated" { found = 1 } END { exit !found }' <<< "$refs"; then
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git init -q
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --filter=blob:none origin refs/heads/modding-book-generated
+          if git log --format=%s FETCH_HEAD | grep -Fxq "docs(modding): generated bundle for ${COMMIT::10}"; then
+            echo "missing=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # sdk-<sha> was already released by an earlier run, so sdk-publish is skipped: publish this commit's generated
+  # modding book anyway when its bundle is still missing, in case that run's book push failed after the release
+  # went public (#4839). Nothing is rebuilt or signed.
+  sdk-book:
+    needs: [resolve, summary, sdk, sdk-book-missing]
+    if: "!cancelled() && needs.resolve.result == 'success' && needs.summary.result == 'success' && needs.sdk.result == 'success' && needs.summary.outputs.sdk_green == 'true' && needs.resolve.outputs.dry_run == 'false' && needs.sdk.outputs.needed == 'false' && needs.sdk-book-missing.result == 'success' && needs.sdk-book-missing.outputs.missing == 'true'"
+    permissions:
+      contents: write  # the orphan branch modding-book-generated
+    uses: ./.github/workflows/modding-book-generated.yml
+    with:
+      commit: ${{ needs.resolve.outputs.commit }}
+
+  # The run's own evidence of a passed daily (release_train.daily_passed): a writing run, every leg green, the SDK and its book out.
   green:
     name: green ${{ needs.resolve.outputs.commit }}
-    needs: [resolve, summary, parity, sdk, sdk-publish]
+    needs: [resolve, summary, parity, sdk, sdk-publish, sdk-book-missing, sdk-book]
     if: >-
       !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.dry_run == 'false' &&
       needs.resolve.outputs.legs == '' &&
       needs.summary.result == 'success' && needs.summary.outputs.green == 'true' && needs.parity.result == 'success' &&
       (needs.sdk-publish.result == 'success' ||
-      (needs.sdk-publish.result == 'skipped' && needs.sdk.result == 'success' && needs.sdk.outputs.needed == 'false'))
+      (needs.sdk-publish.result == 'skipped' && needs.sdk.result == 'success' && needs.sdk.outputs.needed == 'false' && (needs.sdk-book.result == 'success' || (needs.sdk-book.result == 'skipped' && needs.sdk-book-missing.result == 'success' && needs.sdk-book-missing.outputs.missing == 'false'))))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -381,13 +426,13 @@ jobs:
     # One job per leg it passed, `legs <sha> <leg>`, what release_train.legs_passed reads: a job name over 100
     # characters is cut by the Jobs API.
     name: legs ${{ needs.resolve.outputs.commit }} ${{ matrix.leg }}
-    needs: [resolve, summary, sdk, sdk-publish]
+    needs: [resolve, summary, sdk, sdk-publish, sdk-book-missing, sdk-book]
     if: >-
       !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.dry_run == 'false' &&
       needs.resolve.outputs.legs != '' && needs.resolve.outputs.branch == 'release/26.3' &&
       needs.summary.result == 'success' && needs.summary.outputs.green == 'true' &&
       (needs.sdk-publish.result == 'success' ||
-      (needs.sdk-publish.result == 'skipped' && needs.sdk.result == 'success' && needs.sdk.outputs.needed == 'false'))
+      (needs.sdk-publish.result == 'skipped' && needs.sdk.result == 'success' && needs.sdk.outputs.needed == 'false' && (needs.sdk-book.result == 'success' || (needs.sdk-book.result == 'skipped' && needs.sdk-book-missing.result == 'success' && needs.sdk-book-missing.outputs.missing == 'false'))))
     strategy:
       matrix:
         leg: ${{ fromJSON(needs.resolve.outputs.legs || '["none"]') }}

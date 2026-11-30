@@ -1195,7 +1195,7 @@ class DailyWorkflowTests(unittest.TestCase):
         jobs = self.workflow["jobs"]
         needs = jobs["summary"]["needs"]
         self.assertEqual(set(needs), {"resolve"} | {name for name, job in jobs.items() if "uses" in job
-                                                     and name not in ("sdk-publish", "nightly", "fuzz")})
+                                                     and name not in ("sdk-publish", "sdk-book", "nightly", "fuzz")})
         for leg in needs:
             if leg == "resolve":
                 continue

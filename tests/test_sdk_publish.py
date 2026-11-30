@@ -64,6 +64,75 @@ class SdkPublishTests(unittest.TestCase):
         for step in publish["steps"]:
             self.assertNotRegex(step.get("run", ""), r"(^|\s)cargo\s")
 
+    def test_a_daily_that_finds_its_sdk_published_still_completes_the_book(self):
+        jobs = load("daily.yml")["jobs"]
+        missing = jobs["sdk-book-missing"]
+        self.assertEqual(missing["runs-on"], "ubuntu-latest")
+        self.assertEqual(missing["permissions"], {"contents": "read"})
+        self.assertNotIn("secrets", missing)
+        self.assertEqual(missing["needs"], ["resolve", "summary", "sdk"])
+        for condition in (
+            "!cancelled()",
+            "needs.resolve.result == 'success'",
+            "needs.summary.result == 'success'",
+            "needs.sdk.result == 'success'",
+            "needs.summary.outputs.sdk_green == 'true'",
+            "needs.resolve.outputs.dry_run == 'false'",
+            "needs.sdk.outputs.needed == 'false'",
+        ):
+            self.assertIn(condition, missing["if"])
+        publish_step = next(
+            s for s in load("modding-book-generated.yml")["jobs"]["book-generated-publish"]["steps"]
+            if "generated bundle for" in s.get("run", "")
+        )
+        subject = "docs(modding): generated bundle for ${COMMIT::10}"
+        self.assertIn(subject, publish_step["run"])
+        check_run = "\n".join(s.get("run", "") for s in missing["steps"])
+        self.assertIn(f'grep -Fxq "{subject}"', check_run)
+        self.assertIn("git fetch", check_run)
+        self.assertIn("--filter=blob:none", check_run)
+        self.assertIn("refs/heads/modding-book-generated", check_run)
+
+        book = jobs["sdk-book"]
+        self.assertEqual(book["uses"], "./.github/workflows/modding-book-generated.yml")
+        self.assertEqual(book["with"], {"commit": "${{ needs.resolve.outputs.commit }}"})
+        self.assertEqual(book["permissions"], {"contents": "write"})
+        self.assertNotIn("secrets", book)  # nothing is signed
+        self.assertIn("sdk-book-missing", book["needs"])
+        for condition in (
+            "!cancelled()",
+            "needs.resolve.result == 'success'",
+            "needs.summary.result == 'success'",
+            "needs.sdk.result == 'success'",
+            "needs.summary.outputs.sdk_green == 'true'",
+            "needs.resolve.outputs.dry_run == 'false'",
+            "needs.sdk.outputs.needed == 'false'",
+            "needs.sdk-book-missing.result == 'success'",
+            "needs.sdk-book-missing.outputs.missing == 'true'",
+        ):
+            self.assertIn(condition, book["if"])
+
+        skip_branch = (
+            "needs.sdk.outputs.needed == 'false' && "
+            "(needs.sdk-book.result == 'success' || "
+            "(needs.sdk-book.result == 'skipped' && needs.sdk-book-missing.result == 'success' && "
+            "needs.sdk-book-missing.outputs.missing == 'false'))"
+        )
+        for gate in ("green", "legs"):
+            with self.subTest(gate=gate):
+                self.assertIn("sdk-book-missing", jobs[gate]["needs"])
+                self.assertIn("sdk-book", jobs[gate]["needs"])
+                self.assertIn(skip_branch, jobs[gate]["if"])
+
+        # The only callers of the book: a fresh publish, a Dev promote, and this catch-up.
+        callers = sorted(
+            (path.name, name)
+            for path in WORKFLOWS.glob("*.yml")
+            for name, job in load(path.name)["jobs"].items()
+            if job.get("uses") == "./.github/workflows/modding-book-generated.yml"
+        )
+        self.assertEqual(callers, [("daily.yml", "sdk-book"), ("promote-dev.yml", "book"), ("sdk-publish.yml", "book")])
+
 
 if __name__ == "__main__":
     unittest.main()
