@@ -255,6 +255,13 @@ pub fn decode_block_entity_replacing(
             }
             // Any saved stacks past the declared size stay out of the menu but on disk.
             pad_declared_slots(&mut m.items, slots);
+            // `loadWithComponents` loads onto the same object: its menu's `ContainerData`, which
+            // nothing saves, is still what it was.
+            if let Some(crate::containers::BlockEntity::Mod(old)) = previous
+                && old.id() == m.id()
+            {
+                m.data.clone_from(&old.data);
+            }
             true
         }
         _ => crate::block_entity_types::valid(block, &saved_id)

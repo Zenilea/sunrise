@@ -247,3 +247,49 @@ fn quiet_case() {
         });
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_data_write_keeps_the_menu_data_slots() {
+    if run_fresh_cases(
+        "cut_layout::game::quiet_write_tests::a_data_write_keeps_the_menu_data_slots",
+        "SUNRISE_DATA_SLOTS_WRITE_CHILD",
+        &["slots"],
+    ) {
+        return;
+    }
+    data_slots_case();
+}
+
+/// #8405: `merge_data`, `replace_data` and their quiet forms load onto the same block entity
+/// (`loadWithComponents`), so the menu's data slots, which nothing saves, stay as they were.
+fn data_slots_case() {
+    with_crate(|game, handle| {
+        game.with_turn(|game, lp| {
+            let slots = vec![1, 2, 3];
+            for (write, fuel) in ["merge", "merge_quiet", "replace", "replace_quiet"]
+                .into_iter()
+                .zip(5..)
+            {
+                let mut at = sunrise_gameplay::game::server_side::ServerAt { g: game, lp };
+                handle.set_data_slots(&mut at, slots.clone()).unwrap();
+                let data: mod_api::Compound = [("fuel".into(), Tag::Int(fuel))].into();
+                let written = match write {
+                    "merge" => handle.merge_data(&mut at, data),
+                    "merge_quiet" => handle.merge_data_quiet(&mut at, data),
+                    "replace" => handle.replace_data(&mut at, data),
+                    _ => handle.replace_data_quiet(&mut at, data),
+                };
+                assert_eq!(written, Ok(true), "{write}");
+                assert_eq!(
+                    handle.data_slots(&sunrise_gameplay::game::server_side::ServerAtRef {
+                        g: game,
+                        lp
+                    }),
+                    Some(slots.clone()),
+                    "{write}"
+                );
+            }
+        });
+    });
+}
