@@ -1129,6 +1129,8 @@ impl crate::game::ServerGame<'_> {
         if radius < 1.0e-5 {
             return Vec::new();
         }
+        // `getEntities` is read once, before anyone is hurt: what a dying player drops is not in the walk.
+        let mut walk = blast_walk(lp).into_iter();
         // The calculator's answers, read before the guests' turns swap their own combat state in.
         let hurts = self.blast_damages_entities(lp);
         let (knockback, flying_knockback) = (
@@ -1302,7 +1304,6 @@ impl crate::game::ServerGame<'_> {
             }};
         }
         // The walk visits the storages in storage order, unless a listening `explosion_detonate` left the list, and then it visits exactly what the list names, in its order (`explosion_detonate.rs`). The kinds outside the storages (players, frames, paintings, cushions, crystals, the dragon, hooks) answer no handle here: the player walk and their own passes read the list for them.
-        let mut walk = blast_walk(lp).into_iter();
         let mut listed_at = 0;
         loop {
             let next = if let Some(list) = lp.pl.combat.0.blast_hit_list.as_ref() {
