@@ -1313,7 +1313,12 @@ impl crate::game::ServerGame<'_> {
             return;
         };
         for guest in &host.hub.guests {
-            if !guest.joined() || guest.released || self.server.crash_save.excludes(guest.conn) {
+            // A fake player is no connected player (NeoForge keeps `FakePlayer` out of the `PlayerList`): its record never writes the file of the player whose UUID it borrows.
+            if !guest.joined()
+                || guest.released
+                || !guest.participates_in_player_simulation()
+                || self.server.crash_save.excludes(guest.conn)
+            {
                 continue;
             }
             let Some(uuid) = self.records_uuid(host, guest.uuid) else {
